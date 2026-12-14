@@ -1,0 +1,2 @@
+# A aplicação usa apenas a biblioteca padrão do Python.
+# PyInstaller é instalado pelo build.bat para compilar o EXE.
