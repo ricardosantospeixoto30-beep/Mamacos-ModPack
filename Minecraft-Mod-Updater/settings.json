@@ -1,5 +1,5 @@
 {
-  "manifest_url": "https://raw.githubusercontent.com/SEU_UTILIZADOR/SEU_REPOSITORIO/main/mods.json",
+  "manifest_url": "https://raw.githubusercontent.com/ricardosantospeixoto30-beep/Mamacos-ModPack/refs/heads/main/Minecraft-Mod-Updater/mods.json",
   "request_timeout_seconds": 25,
   "include_beta": false,
   "include_alpha": false,
