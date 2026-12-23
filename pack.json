@@ -1,0 +1,18 @@
+{
+  "nome": "Mamacos ModPack",
+  "adicionar": [
+    "litematica",
+    "malilib",
+    "litematica-printer",
+    "syncmatica",
+    "easyplacefix-fork",
+    "inventory-profiles-next",
+    "libipn",
+    "auto-clicker",
+    "takeitout",
+    "voxy",
+    "voxy-seedgen",
+    "no-chat-reports"
+  ],
+  "remover": []
+}
