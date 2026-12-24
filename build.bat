@@ -1,11 +1,18 @@
 @echo off
 cd /d "%~dp0"
-py -m pip install --upgrade pyinstaller || goto :erro
-py -m PyInstaller --noconfirm --clean --onefile --windowed --name MamacosInstaller --add-data "pack.json;." instalador.py || goto :erro
+if exist dist\MamacosInstaller.exe del dist\MamacosInstaller.exe
+if exist dist\MamacosInstaller.exe goto :aberto
+py -m pip install --upgrade pyinstaller pillow || goto :erro
+py -m PyInstaller --noconfirm --clean --onefile --windowed --name MamacosInstaller interface.py || goto :erro
 echo.
 echo Feito: dist\MamacosInstaller.exe
 pause
 exit /b 0
+:aberto
+echo.
+echo Fecha o MamacosInstaller.exe e corre o build outra vez.
+pause
+exit /b 1
 :erro
 echo.
 echo O build falhou. Le as mensagens acima.

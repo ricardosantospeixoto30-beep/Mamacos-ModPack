@@ -1,0 +1,10 @@
+Tudo o que meteres nesta pasta é copiado para a pasta do jogo de quem instalar.
+Usa as mesmas subpastas do .minecraft, por exemplo:
+
+  schematics/
+  syncmatics/
+  resourcepacks/
+  shaderpacks/
+  config/
+
+Este repositório é público: não metas servers.dat, logs, contas nem mundos.
