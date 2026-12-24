@@ -10,6 +10,10 @@
 | Mudar textos, cores ou a janela | `interface.py` | Sim |
 | Mudar a forma de instalar ou as pastas copiadas | `instalador.py` | Sim |
 
+## Mudar o ícone
+
+Meter um ficheiro `icone.ico` junto ao `build.bat` (de preferência com o tamanho 256×256) e gerar o `.exe`.
+
 ## Adicionar um mod
 
 1. Abrir a página do mod no Modrinth e confirmar que é **Fabric** e que funciona no cliente.

@@ -3,7 +3,9 @@ cd /d "%~dp0"
 if exist dist\MamacosInstaller.exe del dist\MamacosInstaller.exe
 if exist dist\MamacosInstaller.exe goto :aberto
 py -m pip install --upgrade pyinstaller pillow || goto :erro
-py -m PyInstaller --noconfirm --clean --onefile --windowed --name MamacosInstaller interface.py || goto :erro
+set ICONE=
+if exist icone.ico set ICONE=--icon icone.ico --add-data "icone.ico;."
+py -m PyInstaller --noconfirm --clean --onefile --windowed --name MamacosInstaller %ICONE% interface.py || goto :erro
 echo.
 echo Feito: dist\MamacosInstaller.exe
 pause

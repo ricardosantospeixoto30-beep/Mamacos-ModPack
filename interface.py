@@ -120,6 +120,9 @@ class App(tk.Tk):
         self.title("Mamacos ModPack Installer")
         self.configure(bg=BASE)
         self.resizable(False, False)
+        icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "icone.ico"
+        if sys.platform == "win32" and icon.is_file():
+            self.iconbitmap(default=str(icon))  # também passa para os diálogos
         self.s = max(1.0, self.winfo_fpixels("1i") / 96)
         self.ui = Painter(self, WIDTH, HEIGHT, self.s)
         self.ui.pack()
