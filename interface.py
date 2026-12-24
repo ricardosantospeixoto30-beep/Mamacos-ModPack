@@ -20,7 +20,7 @@ BASE, SURFACE0, SURFACE1, OVERLAY = "#24273a", "#363a4f", "#494d64", "#6e738d"
 TEXT, BLUE, RED, GREEN = "#cad3f5", "#8aadf4", "#ed8796", "#a6da95"
 FAMILY = "Segoe UI"
 WIDTH, HEIGHT = 600, 340  # altura mínima; a janela cresce com as opções
-VERSION = "1.0.0"  # aparece no canto, para se saber que .exe está a correr
+VERSION = "1.0.1"  # aparece no canto, para se saber que .exe está a correr
 PLACEHOLDER = "Deixar vazio para instalação padrão"
 HELP = ("Cada entrada é uma versão do Fabulously Optimized para uma versão do Minecraft. "
         "A que aparece escolhida é a estável mais recente.")
