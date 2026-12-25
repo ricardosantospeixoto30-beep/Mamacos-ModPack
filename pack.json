@@ -14,5 +14,6 @@
     "voxy-seedgen",
     "no-chat-reports"
   ],
-  "remover": []
+  "remover": [],
+  "servidores": []
 }

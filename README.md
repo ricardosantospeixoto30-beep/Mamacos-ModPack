@@ -13,7 +13,7 @@ Para atualizar, corre o instalador outra vez com as mesmas opções: o botão pa
 
 Para manter o projeto (mods, ficheiros, versões), ver o [GUIA.md](GUIA.md).
 
-Ao marcar **Copiar schematics, shaders, etc. de outro perfil?** dá para trazer `schematics`, `syncmatics`, `resourcepacks` e `shaderpacks` de um perfil teu. Nada é substituído no destino.
+Ao marcar **Copiar coisas de outro perfil?** escolhe-se o que trazer: definições e configs, lista de servidores, schematics (com syncmatics), shaders, resource packs e mundos (estes vêm desmarcados). Os botões **Tudo** e **Nada** marcam ou desmarcam tudo. Schematics, packs, servidores e mundos que já existam não são substituídos; o `options.txt` e a pasta `config` substituem os do destino (os antigos ficam em `mamacos-backups`).
 
 ## Adicionar ou retirar mods
 

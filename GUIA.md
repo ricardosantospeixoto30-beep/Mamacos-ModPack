@@ -14,6 +14,16 @@
 
 Meter um ficheiro `icone.ico` junto ao `build.bat` (de preferência com o tamanho 256×256) e gerar o `.exe`.
 
+## Servidores na lista de todos
+
+No `pack.json` (o repositório é público, por isso o servidor deve ter whitelist):
+
+```json
+"servidores": [{"nome": "Mamacos", "ip": "o.teu.ip"}]
+```
+
+É acrescentado à lista de quem instala ou atualiza, sem apagar os outros.
+
 ## Adicionar um mod
 
 1. Abrir a página do mod no Modrinth e confirmar que é **Fabric** e que funciona no cliente.
@@ -25,8 +35,10 @@ Só funcionam mods do Modrinth. Um `.jar` de outro sítio pode ir em `ficheiros/
 
 ## Adicionar uma pasta à cópia entre perfis
 
-1. No `instalador.py`, juntar o nome a `USER_FOLDERS`.
+1. No `instalador.py`, juntar o nome a `USER_FOLDERS` e a `COPY_FOLDERS` (na opção onde deve ir).
 2. Gerar o `.exe` e publicar uma versão nova.
+
+Os textos ao lado das opções estão em `COPY_OPTIONS`, no início do `interface.py`.
 
 ## Pasta `ficheiros/`
 
@@ -56,11 +68,19 @@ Mudanças só no `pack.json` ou em `ficheiros/` não precisam de número. A mens
 ## Se algo correr mal
 
 - **«O pack.json no GitHub tem um erro»:** falta ou sobra uma vírgula ou aspas. No GitHub, **History** mostra a última alteração.
+- **«Versões trocadas para o jogo abrir»:** é normal. Um mod ainda não suporta a versão mais recente de outro. Quando o autor atualizar, **Atualizar!** volta às versões novas.
 - **O jogo não abre depois de juntar um mod:** retirar o último mod e atualizar. O erro costuma dizer qual é.
 - **Ficheiros substituídos:** estão em `mamacos-backups`, dentro da pasta do jogo.
 - **Mudei o nome do repositório ou do ramo:** corrigir `PACK_URL` e `REPO_ZIP` no `instalador.py` e gerar um `.exe` novo.
 
+- **O instalador trocou ou retirou algo inesperado:** ver `%APPDATA%\\.minecraft\\mamacos-instalador.log`.
+
 ## Histórico
+
+### 1.1.0
+- Verifica as incompatibilidades entre mods e escolhe versões que funcionem em conjunto.
+- A cópia entre perfis passa a incluir as subpastas vazias e deixa escolher o que copiar: definições, servidores, schematics, shaders, resource packs e mundos, com quantidades e tamanhos.
+- O `pack.json` pode ter uma lista de servidores.
 
 ### 1.0.0
 - Primeira versão: Fabulously Optimized + mods do `pack.json`, atualização de perfis e cópia de ficheiros entre perfis.

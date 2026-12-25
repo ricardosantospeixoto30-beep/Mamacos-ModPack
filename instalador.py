@@ -19,6 +19,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+import compat
+import servers
+
 # Muda isto se mudares o nome do repositório ou do ramo.
 PACK_URL = "https://raw.githubusercontent.com/ricardosantospeixoto30-beep/Mamacos-ModPack/main/pack.json"
 # Tudo o que estiver na pasta "ficheiros" do repositório é copiado para a pasta do jogo.
@@ -30,6 +33,13 @@ USER_AGENT = "ricardosantospeixoto30-beep/Mamacos-ModPack"
 STATE_FILE = ".mamacos.json"
 # Pastas pessoais: criadas sempre e, se o jogador quiser, copiadas de outro perfil.
 USER_FOLDERS = ("schematics", "syncmatics", "resourcepacks", "shaderpacks")
+# O que se pode escolher copiar, e as pastas de cada opção.
+COPY_FOLDERS = {"schematics": ("schematics", "syncmatics"), "shaderpacks": ("shaderpacks",),
+                "resourcepacks": ("resourcepacks",)}
+# Definições copiadas de outro perfil, se o jogador quiser. Estas exceções pertencem ao pack.
+SETTINGS = ("options.txt", "config")
+PACK_CONFIGS = ("config/fabric_loader_dependencies.json", "config/modpack_defaults/",
+                "config/crash_assistant/", "config/isxander-main-menu-credits.json")
 CHANNELS = {"release": 3, "beta": 2, "alpha": 1}
 
 
@@ -73,6 +83,9 @@ def load_pack() -> dict:
         for key in ("adicionar", "remover"):
             if not all(isinstance(name, str) for name in pack.setdefault(key, [])) or not isinstance(pack[key], list):
                 raise ValueError(f"«{key}» tem de ser uma lista de nomes")
+        for server in pack.setdefault("servidores", []):
+            if not isinstance(server.get("nome"), str) or not isinstance(server.get("ip"), str):
+                raise ValueError("cada servidor precisa de «nome» e «ip»")
     except (ValueError, AttributeError, TypeError) as error:
         raise ValueError(f"O pack.json no GitHub tem um erro (vírgulas ou aspas?): {error}") from error
     return pack
@@ -179,6 +192,80 @@ def repo_files(staging: Path) -> dict[str, Path]:
     return files
 
 
+def fix_conflicts(files: dict[str, Path], urls: dict[str, str], extra_paths: set[str], game: str,
+                  staging: Path, progress) -> tuple[list[str], list[str]]:
+    """Troca versões (ou, em último caso, retira um mod extra) até o Fabric não ter do que se queixar.
+
+    Altera `files` e devolve (versões trocadas, mods retirados).
+    """
+    progress("A verificar se os mods são compatíveis…", 100)
+    mods = {p: compat.read_jar(path) for p, path in sorted(files.items()) if p.startswith("mods/") and p.endswith(".jar")}
+    try:
+        overrides = json.loads(files["config/fabric_loader_dependencies.json"].read_text(encoding="utf-8"))["overrides"]
+    except (KeyError, OSError, ValueError):
+        overrides = {}
+    # O que o FO já traz sozinho está testado por eles: não se mexe.
+    ignore = set(compat.conflicts({p: m for p, m in mods.items() if p not in extra_paths}, overrides))
+    ignore = {p for p in ignore if p[3] is not None}
+    cache: dict[str, list[dict]] = {}
+    loaded: dict[str, tuple[Path, list[dict]]] = {}
+
+    def title(jar: str) -> str:
+        return (mods[jar][0].get("name") or mods[jar][0].get("id")) if mods.get(jar) else jar[5:]
+
+    def alternatives(jar: str) -> list[dict]:
+        if jar not in cache:
+            project = project_id_from_url(urls[jar])
+            found = project_versions(project, game) if project else []
+            found.sort(key=lambda v: v["date_published"], reverse=True)
+            cache[jar] = [v for v in found if primary_file(v)["url"] != urls[jar]][:20]
+        return cache[jar]
+
+    def load(version: dict) -> list[dict]:
+        file = primary_file(version)
+        if file["url"] not in loaded:
+            progress(f"A procurar versões compatíveis… {file['filename']}", 100)
+            target = staging / "alt" / str(len(loaded)) / safe_relative(file["filename"])
+            download(file["url"], target, file["hashes"]["sha512"])
+            loaded[file["url"]] = (target, compat.read_jar(target))
+        return loaded[file["url"]][1]
+
+    log = [f"Minecraft {game}", "", "Conflitos com as versões mais recentes:"]
+    log += [f"  {title(o)} -> {kind} {other}" for o, kind, other, _ in compat.conflicts(mods, overrides)
+            if (o, kind, other, _) not in ignore] or ["  nenhum"]
+    adjusted, dropped = [], []
+    while True:
+        problems = [p for p in compat.conflicts(mods, overrides) if p not in ignore]
+        if not problems:
+            break
+        chosen = compat.solve(mods, overrides, ignore, set(urls), extra_paths, alternatives, load)
+        if chosen is None:  # sem solução para este: avisa e trata dos restantes
+            owner, _, other, _ = problems[0]
+            dropped.append(f"Atenção: {title(owner)} pode não funcionar com «{other}»")
+            ignore.add(problems[0])
+            continue
+        for jar, version in chosen.items():
+            if version is None:
+                dropped.append(f"{title(jar)} (não há versão compatível)")
+                del files[jar], mods[jar]
+                continue
+            file = primary_file(version)
+            old = mods[jar][0].get("version", "?") if mods[jar] else "?"
+            adjusted.append(f"{title(jar)}: {old} → {version['version_number']}")
+            new = f"mods/{safe_relative(file['filename'])}"
+            del files[jar], mods[jar]
+            files[new], mods[new] = loaded[file["url"]]
+        break
+    log += ["", "Versões trocadas:"] + [f"  {line}" for line in adjusted or ["nenhuma"]]
+    log += ["", "Retirados ou avisos:"] + [f"  {line}" for line in dropped or ["nenhum"]]
+    log += ["", "Mods instalados:"] + sorted(f"  {p[5:]}" for p in mods)
+    try:  # para se perceber depois o que o instalador decidiu
+        (default_minecraft_dir() / "mamacos-instalador.log").write_text("\n".join(log), encoding="utf-8")
+    except (OSError, KeyError):
+        pass
+    return adjusted, dropped
+
+
 def prepare(base: dict, pack: dict, staging: Path, game_dir: Path, progress) -> dict:
     """Descarrega tudo para uma pasta temporária. Não altera a instalação."""
     progress("A descarregar o Fabulously Optimized…", 0)
@@ -225,8 +312,10 @@ def prepare(base: dict, pack: dict, staging: Path, game_dir: Path, progress) -> 
         downloads[safe_relative(item["path"])] = (item["downloads"][0], item["hashes"]["sha512"])
 
     extras, missing = resolve_extras(pack.get("adicionar", []), game, present)
+    extra_paths = set()
     for file in extras:
         name = safe_relative(file["filename"])
+        extra_paths.add(f"mods/{name}")
         downloads[f"mods/{name}"] = (file["url"], file["hashes"]["sha512"])
 
     def get(relative: str, url: str, digest: str) -> tuple[str, Path]:
@@ -247,9 +336,14 @@ def prepare(base: dict, pack: dict, staging: Path, game_dir: Path, progress) -> 
             progress(f"A descarregar ficheiros… {done}/{len(jobs)}", done * 100 // len(jobs))
 
     progress("A descarregar os nossos ficheiros…", 100)
-    files.update(repo_files(staging))  # os nossos têm prioridade sobre os do FO
+    ours = repo_files(staging)
+    files.update(ours)  # os nossos têm prioridade sobre os do FO
 
-    return {"game": game, "loader": index["dependencies"]["fabric-loader"], "files": files, "missing": missing + unknown}
+    urls = {path: url for path, (url, _) in downloads.items() if path.startswith("mods/") and path not in ours}
+    adjusted, dropped = fix_conflicts(files, urls, extra_paths, game, staging, progress)
+
+    return {"game": game, "loader": index["dependencies"]["fabric-loader"], "files": files, "missing": missing + unknown + dropped,
+            "adjusted": adjusted}
 
 
 def read_state(game_dir: Path) -> dict[str, str]:
@@ -278,6 +372,21 @@ def installed_game(game_dir: Path, minecraft_dir: Path | None = None) -> str | N
     except (OSError, ValueError, KeyError, AttributeError):
         pass
     return None
+
+
+def read_notes(game_dir: Path) -> str:
+    """O aviso que o jogador já aceitou na última instalação desta pasta."""
+    try:
+        return json.loads((game_dir / STATE_FILE).read_text(encoding="utf-8")).get("notas", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def save_notes(game_dir: Path, notes: str) -> None:
+    path = game_dir / STATE_FILE
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["notas"] = notes
+    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def mod_changes(game_dir: Path, files: dict[str, Path]) -> tuple[int, int]:
@@ -415,16 +524,75 @@ def default_minecraft_dir() -> Path:
 
 # ---------------------------------------------------------------- copiar de outro perfil
 
-def user_files(game_dir: Path) -> list[str]:
+def user_files(game_dir: Path, folders: tuple[str, ...] = USER_FOLDERS) -> list[str]:
     """Ficheiros pessoais de um perfil, sem contar os que foram postos pelo nosso pack."""
     managed = read_state(game_dir)
     found = []
-    for folder in USER_FOLDERS:
-        for path in (game_dir / folder).rglob("*"):
-            relative = path.relative_to(game_dir).as_posix()
-            if path.is_file() and relative not in managed:
-                found.append(relative)
+    for folder in folders:
+        for root, _, names in os.walk(game_dir / folder, followlinks=True):
+            for name in names:
+                relative = (Path(root) / name).relative_to(game_dir).as_posix()
+                if relative not in managed:
+                    found.append(relative)
     return found
+
+
+def worlds(game_dir: Path) -> list[Path]:
+    """Mundos de um perfil: as pastas de saves que têm um level.dat."""
+    try:
+        return sorted(p for p in (game_dir / "saves").iterdir() if (p / "level.dat").is_file())
+    except OSError:
+        return []
+
+
+def has_content(path: Path) -> bool:
+    return bool((path / "options.txt").is_file() or (path / "servers.dat").is_file()
+                or worlds(path) or user_files(path))
+
+
+def settings_files(source: Path) -> list[Path]:
+    """options.txt e configs dos mods, sem as que pertencem ao pack."""
+    found = [source / "options.txt"] if (source / "options.txt").is_file() else []
+    for root, _, names in os.walk(source / "config"):
+        found += [Path(root) / name for name in names]
+    return [p for p in found if not p.relative_to(source).as_posix().startswith(PACK_CONFIGS)]
+
+
+def total_size(paths) -> int:
+    size = 0
+    for path in paths:
+        try:
+            size += path.stat().st_size
+        except OSError:
+            pass
+    return size
+
+
+def tree_files(folder: Path):
+    for root, _, names in os.walk(folder, followlinks=True):
+        for name in names:
+            yield Path(root) / name
+
+
+def scan(source: Path) -> dict[str, tuple[int, int]]:
+    """(quantidade, bytes) de cada opção de cópia, para mostrar na janela."""
+    settings = settings_files(source)
+    try:
+        saved = sum(1 for s in servers.load(source / "servers.dat")
+                    if not ("hidden" in s and s["hidden"][1]))
+    except (OSError, ValueError, IndexError, TypeError, KeyError):
+        saved = 0
+    result = {"config": (len(settings), total_size(settings)), "servers": (saved, 0)}
+    for key, folders in COPY_FOLDERS.items():
+        files = user_files(source, folders)
+        count = len(files)
+        if key != "schematics":  # conta packs, não os ficheiros soltos lá dentro
+            packs = {tuple(f.split("/")[:2]) for f in files}
+            count = sum(1 for _, name in packs if not (key == "shaderpacks" and name.endswith(".txt")))
+        result[key] = (count, total_size(source / f for f in files))
+    found = worlds(source)
+    result["worlds"] = (len(found), sum(total_size(tree_files(world)) for world in found))
+    return result
 
 
 def find_sources(minecraft_dir: Path) -> list[dict]:
@@ -447,24 +615,89 @@ def find_sources(minecraft_dir: Path) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
-        count = len(user_files(path))
-        if count:
-            sources.append({"name": name, "path": path, "count": count})
+        if has_content(path):
+            sources.append({"name": name, "path": path, "count": len(user_files(path))})
     return sources
 
 
-def copy_user_files(source: Path, target: Path) -> int:
+def copy_user_files(source: Path, target: Path, folders: tuple[str, ...] = USER_FOLDERS) -> int:
     """Copia o que falta. Nunca substitui um ficheiro que já exista no destino."""
     if source.resolve() == target.resolve():
         return 0
+    for folder in folders:  # primeiro as subpastas, mesmo as que estão vazias
+        for root, names, _ in os.walk(source / folder, followlinks=True):
+            for name in names:
+                (target / (Path(root) / name).relative_to(source)).mkdir(parents=True, exist_ok=True)
     copied = 0
-    for relative in user_files(source):
+    for relative in user_files(source, folders):
         destination = target / relative
         if not destination.exists():
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / relative, destination)
             copied += 1
     return copied
+
+
+def copy_settings(source: Path, target: Path) -> int:
+    """Traz opções do jogo e configs dos mods. O que for substituído fica em mamacos-backups."""
+    if source.resolve() == target.resolve():
+        return 0
+    found = settings_files(source)
+    backup = target / "mamacos-backups" / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-definicoes")
+    copied = 0
+    for path in found:
+        relative = path.relative_to(source).as_posix()
+        destination = target / relative
+        if destination.is_file():
+            if sha(destination) == sha(path):
+                continue
+            (backup / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(destination, backup / relative)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, destination)
+        copied += 1
+    return copied
+
+
+def copy_worlds(source: Path, target: Path) -> int:
+    """Copia os mundos que ainda não existem no destino. Os originais não são alterados."""
+    if source.resolve() == target.resolve():
+        return 0
+    copied = 0
+    for world in worlds(source):
+        destination = target / "saves" / world.name
+        if destination.exists():
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Só passa a ter o nome do mundo quando a cópia está completa.
+        partial = Path(tempfile.mkdtemp(prefix=".mamacos-copia-", dir=destination.parent))
+        try:
+            shutil.copytree(world, partial, dirs_exist_ok=True, ignore=shutil.ignore_patterns("session.lock"))
+            partial.rename(destination)
+        finally:
+            shutil.rmtree(partial, ignore_errors=True)
+        copied += 1
+    return copied
+
+
+def copy_profile(source: Path, target: Path, chosen: set[str]) -> tuple[int, int]:
+    """Copia só o que foi escolhido (os servidores vão em add_servers). Devolve (ficheiros, mundos)."""
+    folders = tuple(f for key, names in COPY_FOLDERS.items() if key in chosen for f in names)
+    files = copy_user_files(source, target, folders)
+    if "config" in chosen:
+        files += copy_settings(source, target)
+    return files, copy_worlds(source, target) if "worlds" in chosen else 0
+
+
+def add_servers(game_dir: Path, pack: dict, source: Path | None) -> int:
+    """Os servidores do pack.json e os do perfil de origem, sem repetir."""
+    new = [servers.entry(s["nome"], s["ip"]) for s in pack.get("servidores", [])]
+    if source:
+        try:
+            new += servers.load(source / "servers.dat")
+        except (OSError, ValueError, IndexError, TypeError):
+            pass
+    return servers.add(game_dir / "servers.dat", new) if new else 0
 
 
 # ---------------------------------------------------------------- Minecraft aberto

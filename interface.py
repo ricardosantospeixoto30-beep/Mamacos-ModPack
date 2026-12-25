@@ -20,10 +20,29 @@ BASE, SURFACE0, SURFACE1, OVERLAY = "#24273a", "#363a4f", "#494d64", "#6e738d"
 TEXT, BLUE, RED, GREEN = "#cad3f5", "#8aadf4", "#ed8796", "#a6da95"
 FAMILY = "Segoe UI"
 WIDTH, HEIGHT = 600, 340  # altura mínima; a janela cresce com as opções
-VERSION = "1.0.1"  # aparece no canto, para se saber que .exe está a correr
+VERSION = "1.1.0"  # aparece no canto, para se saber que .exe está a correr
 PLACEHOLDER = "Deixar vazio para instalação padrão"
+# Opções de cópia: (chave, nome, texto pequeno por baixo, marcada de início).
+COPY_OPTIONS = (
+    ("config", "Definições e configs", "teclas, gráficos e mods", True),
+    ("servers", "Lista de servidores", "não apaga os que já tens", True),
+    ("schematics", "Schematics", "inclui syncmatics", True),
+    ("shaderpacks", "Shaders", "", True),
+    ("resourcepacks", "Resource packs", "", True),
+    ("worlds", "Mundos", "não substitui os que já existem", False),
+)
+UNITS = {"config": ("ficheiro", "ficheiros"), "servers": ("servidor", "servidores"),
+         "schematics": ("ficheiro", "ficheiros"), "shaderpacks": ("pack", "packs"),
+         "resourcepacks": ("pack", "packs"), "worlds": ("mundo", "mundos")}
 HELP = ("Cada entrada é uma versão do Fabulously Optimized para uma versão do Minecraft. "
         "A que aparece escolhida é a estável mais recente.")
+
+
+def size_text(size):
+    for unit, factor in (("GB", 1024 ** 3), ("MB", 1024 ** 2)):
+        if size >= factor:
+            return f"{size / factor:.1f} {unit}".replace(".", ",")
+    return f"{max(1, round(size / 1024))} KB" if size else "0 KB"
 
 
 class Painter(tk.Canvas):
@@ -123,7 +142,8 @@ class App(tk.Tk):
         icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "icone.ico"
         if sys.platform == "win32" and icon.is_file():
             self.iconbitmap(default=str(icon))  # também passa para os diálogos
-        self.s = max(1.0, self.winfo_fpixels("1i") / 96)
+        # Com escalas grandes do Windows, encolhe o suficiente para a janela caber no ecrã.
+        self.s = min(max(1.0, self.winfo_fpixels("1i") / 96), max(1.0, (self.winfo_screenheight() - 90) / 780))
         self.ui = Painter(self, WIDTH, HEIGHT, self.s)
         self.ui.pack()
         self.ui.on_miss = self.click_outside
@@ -137,6 +157,8 @@ class App(tk.Tk):
         self.open = None  # lista aberta: "version", "source" ou nenhuma
         self.first = 0  # primeira entrada visível na lista aberta
         self.copy = False
+        self.chosen = {key for key, _, _, default in COPY_OPTIONS if default}
+        self.stats: dict = {}  # pasta de origem -> o que lá há (None enquanto se calcula)
         self.sources: list[dict] = []
         self.source = 0
         self.screen = "form"  # form | working | done | error
@@ -182,18 +204,30 @@ class App(tk.Tk):
         self.ui.configure(height=round(self.height * self.s))
         if self.animating:
             self.after(15, self.animate)
+        else:
+            self.keep_on_screen()
 
-    def checkbox(self, y, checked, parts, command, tag):
-        """parts: lista de (texto, é_código)."""
+    def keep_on_screen(self):
+        """Se a janela cresceu para lá do fundo do ecrã, sobe-a."""
+        overflow = self.winfo_rooty() + round(self.height * self.s) - (self.winfo_screenheight() - 50)
+        if overflow > 0 and self.winfo_ismapped():
+            self.geometry(f"+{self.winfo_x()}+{max(0, self.winfo_y() - overflow)}")
+
+    def check_square(self, x, y, checked, tag):
         ui = self.ui
         if checked:
             def check(d, k):
                 d.rounded_rectangle((0, 0, 16 * k - 1, 16 * k - 1), 4 * k, fill=BLUE)
                 d.line([(3.5 * k, 8 * k), (6.5 * k, 11 * k), (12.5 * k, 5 * k)], fill="white",
                        width=round(2 * k), joint="curve")
-            ui.put(86, y - 8, ui.image("checked", 16, 16, check), (tag,))
+            ui.put(x, y - 8, ui.image("checked", 16, 16, check), (tag,))
         else:
-            ui.box(86, y - 8, 16, 16, 4, BASE, OVERLAY, tags=(tag,))
+            ui.box(x, y - 8, 16, 16, 4, BASE, OVERLAY, tags=(tag,))
+
+    def checkbox(self, y, checked, parts, command, tag):
+        """parts: lista de (texto, é_código)."""
+        ui = self.ui
+        self.check_square(86, y, checked, tag)
         x = 112
         for value, code in parts:
             item = ui.text(x, y, value, size=15, anchor="w", tags=(tag,))
@@ -245,7 +279,66 @@ class App(tk.Tk):
 
     def source_label(self, source):
         name = source["name"] if len(source["name"]) <= 30 else source["name"][:29] + "…"
-        return f"{name} ({source['count']} ficheiros)"
+        return f"{name} ({source['count']} ficheiros)" if source["count"] else name
+
+    def item_info(self, stats, key):
+        if stats is None:
+            return "a calcular…"
+        count, size = stats[key]
+        if not count:
+            return "nada"
+        info = f"{count} {UNITS[key][count != 1]}"
+        return info if key == "servers" else f"{info} · {size_text(size)}"
+
+    def draw_options(self, top):
+        """Caixa «O que copiar». Devolve a altura que ocupa."""
+        ui = self.ui
+        height = 46 + sum(38 if note else 30 for _, _, note, _ in COPY_OPTIONS)
+        ui.box(86, top, 428, height, 6, BASE, SURFACE1)
+        ui.text(100, top + 20, "O que copiar", size=14, bold=True, anchor="w")
+        everything = {option[0] for option in COPY_OPTIONS}
+        for x, label, value, tag in ((388, "Tudo", everything, "pick_all"), (446, "Nada", set(), "pick_none")):
+            active = self.chosen == value  # acende também se se chegar lá caixa a caixa
+            ui.box(x, top + 8, 56, 24, 12, BLUE if active else BASE, BLUE if active else SURFACE1, tags=(tag,))
+            ui.text(x + 28, top + 20, label, size=13, bold=active, fill=BASE if active else OVERLAY, tags=(tag,))
+            ui.clickable(tag, lambda value=value: self.choose(value))
+        ui.box(98, top + 39, 404, 1, 0, SURFACE1)
+
+        stats = self.stats.get(self.sources[self.source]["path"])
+        y = top + 43
+        for key, name, note, _ in COPY_OPTIONS:
+            row = 38 if note else 30
+            middle = y + row / 2
+            tag = f"item_{key}"
+            ui.box(90, y, 420, row, 4, BASE, tags=(tag,))  # a linha toda é clicável
+            self.check_square(100, middle, key in self.chosen, tag)
+            ui.text(126, middle - (7 if note else 0), name, size=15, anchor="w", tags=(tag,))
+            if note:
+                ui.text(126, middle + 10, note, size=11, fill=OVERLAY, anchor="w", tags=(tag,))
+            ui.text(500, middle, self.item_info(stats, key), size=12, fill=OVERLAY, anchor="e", tags=(tag,))
+            ui.clickable(tag, lambda key=key: self.choose(self.chosen ^ {key}))
+            y += row
+        return height
+
+    def choose(self, chosen):
+        self.chosen, self.open = set(chosen), None
+        self.render()
+
+    def measure(self):
+        """Conta o que há no perfil escolhido, sem parar a janela (os mundos podem ser grandes)."""
+        if not (self.copy and self.sources):
+            return
+        path = self.sources[self.source]["path"]
+        if path in self.stats:
+            return
+        self.stats[path] = None
+
+        def done(result):
+            self.stats[path] = result
+            if self.screen == "form":
+                self.render()
+
+        self.run(lambda: core.scan(path), done)
 
     def draw_form(self):
         ui = self.ui
@@ -275,7 +368,7 @@ class App(tk.Tk):
             y += 52
 
         y += 36
-        self.checkbox(y, self.copy, (("Copiar schematics, shaders, etc. de outro perfil?", False),),
+        self.checkbox(y, self.copy, (("Copiar coisas de outro perfil?", False),),
                       self.toggle_copy, "copy")
         source_top = y + 26
         if self.copy:
@@ -283,6 +376,8 @@ class App(tk.Tk):
             self.combo(source_top, "source", label, bool(self.sources))
             self.folder_button(source_top, self.browse_source, "browse_source")
             y += 52
+            if self.sources:
+                y += 12 + self.draw_options(source_top + 54)
 
         button = y + 28
         if updated:
@@ -359,6 +454,7 @@ class App(tk.Tk):
             self.selected = index
         else:
             self.source = index
+            self.measure()
         self.open = None
         self.render()
 
@@ -383,6 +479,8 @@ class App(tk.Tk):
         self.copy, self.open = not self.copy, None
         if self.copy:
             self.sources, self.source = core.find_sources(core.default_minecraft_dir()), 0
+            self.stats.clear()
+            self.measure()
         self.focus_set()
         self.render()
 
@@ -391,13 +489,14 @@ class App(tk.Tk):
         if not chosen:
             return
         path = Path(chosen)
-        count = len(core.user_files(path))
-        if not count:
-            folders = ", ".join(core.USER_FOLDERS)
-            ask(self, "Sem ficheiros", f"Essa pasta não tem nada em: {folders}.", ["OK"])
+        if not core.has_content(path):
+            ask(self, "Sem ficheiros", "Essa pasta não tem definições, servidores, mundos nem "
+                                       "schematics ou packs.", ["OK"])
             return
-        self.sources.insert(0, {"name": path.name, "path": path, "count": count})
+        self.sources.insert(0, {"name": path.name, "path": path, "count": len(core.user_files(path))})
         self.source, self.open = 0, None
+        self.stats.pop(path, None)
+        self.measure()
         self.render()
 
     def focus_entry(self, _event):
@@ -517,6 +616,7 @@ class App(tk.Tk):
         title = f"{name} {game}" if isolate else name
         staging = tempfile.TemporaryDirectory()
         source = self.sources[self.source]["path"] if self.copy and self.sources else None
+        chosen = set(self.chosen)
 
         def cancel():
             staging.cleanup()
@@ -524,10 +624,15 @@ class App(tk.Tk):
             self.show("Instalação cancelada. Nada foi alterado.")
 
         def confirm(plan):
-            if plan["missing"] and ask(
-                    self, "Mods em falta",
-                    f"Não encontrados para o Minecraft {plan['game']}:\n\n• " + "\n• ".join(plan["missing"])
-                    + "\n\nInstalar sem eles?", ["Instalar", "Cancelar"]) != 0:
+            notes = []
+            if plan["adjusted"]:
+                notes.append("Versões trocadas para o jogo abrir:\n• " + "\n• ".join(plan["adjusted"]))
+            if plan["missing"]:
+                notes.append(f"Não incluídos no Minecraft {plan['game']}:\n• " + "\n• ".join(plan["missing"]))
+            plan["notes"] = "\n\n".join(notes)
+            # Só se pergunta quando há algo diferente do que já foi aceite.
+            if notes and plan["notes"] != core.read_notes(game_dir) and ask(
+                    self, "Antes de continuar", plan["notes"], ["Continuar", "Cancelar"]) != 0:
                 return cancel()
             others = core.foreign_mods(game_dir, plan["files"])
             if others:
@@ -550,7 +655,12 @@ class App(tk.Tk):
             new, old = core.mod_changes(game_dir, plan["files"])
             version_id = core.install_fabric(minecraft_dir, plan["game"], plan["loader"])
             core.apply_files(game_dir, plan["files"], others, plan["game"])
-            copied = core.copy_user_files(source, game_dir) if source else None
+            copied = None
+            if source and chosen - {"servers"}:
+                self.progress("A copiar as tuas coisas…", 100)
+                copied = core.copy_profile(source, game_dir, chosen)
+            core.add_servers(game_dir, self.pack_data, source if "servers" in chosen else None)
+            core.save_notes(game_dir, plan["notes"])
             core.add_launcher_profile(minecraft_dir, title, version_id, game_dir)
             staging.cleanup()
             if not update:
@@ -564,7 +674,9 @@ class App(tk.Tk):
         def done(result):
             summary, copied = result
             self.screen = "done"
-            extra = "" if copied is None else f" Ficheiros copiados: {copied}."
+            extra = "" if copied is None else f" Ficheiros copiados: {copied[0]}."
+            if copied and "worlds" in chosen:
+                extra += f" Mundos copiados: {copied[1]}."
             self.show(f"{summary}\n\nAbre o Minecraft Launcher e escolhe o perfil «{title}».{extra}")
 
         self.run(lambda: core.prepare(base, self.pack_data, Path(staging.name), game_dir, self.progress), confirm)
